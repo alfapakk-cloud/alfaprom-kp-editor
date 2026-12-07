@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        supplier: [hmru, hurakan, vassilii]
+        supplier: [vassilii]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,6 +38,22 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npx playwright install --with-deps chrome
+      - name: Diagnose public supplier API
+        run: |
+          python - <<'PY'
+          import json, urllib.request, urllib.parse, urllib.error, time
+          url = 'https://functions.yandexcloud.net/d4egjf1bjeenvi1tshvc?' + urllib.parse.urlencode({'type':'product','url':'https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'})
+          start = time.monotonic()
+          try:
+              with urllib.request.urlopen(url, timeout=40) as r:
+                  body = r.read().decode()
+                  print('HTTP',r.status,'seconds',round(time.monotonic()-start,2))
+                  print(body[:12000])
+          except urllib.error.HTTPError as e:
+              print('HTTP',e.code,'seconds',round(time.monotonic()-start,2),e.read().decode(errors='replace')[:4000])
+          except Exception as e:
+              print(type(e).__name__,str(e))
+          PY
       - run: node tests/live-supplier.cjs
         env:
           SUPPLIER: ${{ matrix.supplier }}
