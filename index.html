@@ -77,6 +77,7 @@
 <style>
 .inline-photo-move{position:absolute;top:4px;left:4px;z-index:3;max-width:calc(100% - 8px);padding:3px 6px;border-radius:4px;background:#fff;color:#333;font-size:11px;cursor:grab;user-select:none;box-shadow:0 1px 3px #0003}
 .inline-photo-move:active{cursor:grabbing}
+.editor.photo-auto-scrolling{overflow-anchor:none;scroll-behavior:auto}
 .inline-photo-drop-preview{display:block;width:100%;margin:5px 0;padding:5px;border:2px dashed #ff8100;border-radius:6px;background:#fff2e4;box-sizing:border-box}
 .inline-photo-merge-preview{position:absolute;width:max-content;max-width:100%;margin:0;padding:0;z-index:5;pointer-events:none}
 .inline-photo-drop-preview canvas{display:block;max-width:100%;height:auto;opacity:.8}
@@ -337,7 +338,74 @@ function bindPhotoCropControls(p,item){
  });
 }
 function bindPhotoResize(p,item){const handle=item.querySelector(".photo-resize-handle");if(!handle)return;handle.onpointerdown=e=>{e.preventDefault();e.stopPropagation();const id=item.dataset.photoId;const startX=e.clientX;const startSize=getPhotoSize(p,id);const move=ev=>{const delta=(ev.clientX-startX)/MM_TO_PX;const size=Math.max(MIN_PHOTO_SIZE_MM,Math.min(MAX_PHOTO_SIZE_MM,startSize+delta));setPhotoSize(p,id,size);syncPhotoEditorFrame(p,item,id)};const up=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);saveState();renderPreview()};document.addEventListener("pointermove",move);document.addEventListener("pointerup",up)}}
-function bindPhotoDrag(p,item){item.onpointerdown=e=>{if(e.target.closest(".photo-resize-handle")||e.target.closest(".photo-item-remove"))return;e.preventDefault();const id=item.dataset.photoId;const startX=e.clientX,startY=e.clientY,startPos=getPhotoPosition(p,id),grid=item.parentElement;item.classList.add("photo-dragging");const move=ev=>{const dx=(ev.clientX-startX)/MM_TO_PX,dy=(ev.clientY-startY)/MM_TO_PX;setPhotoPosition(p,id,startPos.x+dx,startPos.y+dy);const pos=getPhotoPosition(p,id);item.style.left=`${pos.x}mm`;item.style.top=`${pos.y}mm`;refreshPhotoEditorGrid(p,grid)};const up=()=>{item.classList.remove("photo-dragging");document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);saveState();renderPreview()};document.addEventListener("pointermove",move);document.addEventListener("pointerup",up)}}
+// Keep the editor moving while the pointer is held near either visible edge.
+function createPhotoAutoScroll(editor,onScroll=()=>{}){
+  let x=null,y=null,frame=0,last=0,stopped=false;
+  editor.classList.add("photo-auto-scrolling");
+  function tick(now){
+    if(stopped)return;
+    const rect=editor.getBoundingClientRect();
+    const top=Math.max(0,rect.top),bottom=Math.min(window.innerHeight,rect.bottom);
+    const zone=Math.min(80,(bottom-top)/3);
+    const elapsed=last?Math.min(32,now-last):16;
+    last=now;
+    let strength=0;
+    if(x!==null&&x>=rect.left&&x<=rect.right&&y>=0&&y<=window.innerHeight&&zone>0){
+      if(y<top+zone)strength=-Math.min(1,(top+zone-y)/zone);
+      else if(y>bottom-zone)strength=Math.min(1,(y-bottom+zone)/zone);
+    }
+    if(strength){
+      const before=editor.scrollTop;
+      editor.scrollTop+=strength*elapsed*0.9;
+      if(editor.scrollTop!==before)onScroll(x,y);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  frame=requestAnimationFrame(tick);
+  return {
+    update(clientX,clientY){x=clientX;y=clientY},
+    stop(){if(stopped)return;stopped=true;cancelAnimationFrame(frame);editor.classList.remove("photo-auto-scrolling")}
+  };
+}
+function bindPhotoDrag(p,item){
+  item.onpointerdown=e=>{
+    if(e.button!==0||e.target.closest(".photo-resize-handle,.photo-item-remove,.photo-crop-handle,.photo-crop-apply,.photo-crop-undo,.inline-photo-move,button"))return;
+    e.preventDefault();
+    const id=item.dataset.photoId,grid=item.parentElement,editor=item.closest(".editor");
+    const startX=e.clientX,startY=e.clientY,startPos=getPhotoPosition(p,id);
+    const startScroll=editor?.scrollTop||0,pointerId=e.pointerId;
+    let x=startX,y=startY;
+    item.classList.add("photo-dragging");
+    const position=()=>{
+      const dx=(x-startX)/MM_TO_PX,dy=(y-startY+(editor?.scrollTop||0)-startScroll)/MM_TO_PX;
+      setPhotoPosition(p,id,startPos.x+dx,startPos.y+dy);
+      const pos=getPhotoPosition(p,id);
+      item.style.left=pos.x+"mm";item.style.top=pos.y+"mm";
+      refreshPhotoEditorGrid(p,grid);
+    };
+    const scroll=editor&&createPhotoAutoScroll(editor,position);
+    const move=ev=>{
+      if(ev.pointerId!==pointerId)return;
+      x=ev.clientX;y=ev.clientY;
+      scroll?.update(x,y);
+      position();
+    };
+    const up=ev=>{
+      if(ev?.pointerId!==undefined&&ev.pointerId!==pointerId)return;
+      scroll?.stop();
+      item.classList.remove("photo-dragging");
+      document.removeEventListener("pointermove",move);
+      document.removeEventListener("pointerup",up);
+      document.removeEventListener("pointercancel",up);
+      window.removeEventListener("blur",up);
+      saveState();renderPreview();
+    };
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",up);
+    document.addEventListener("pointercancel",up);
+    window.addEventListener("blur",up);
+  };
+}
 function bindNewPhotoDrop(p,item){const drop=item.querySelector(`[data-photo-drop-new="${p.id}"]`);if(!drop)return;drop.onclick=()=>document.querySelector(`[data-photo-input="${p.id}"]`)?.click();drop.ondragover=e=>{e.preventDefault();drop.classList.add("dragover")};drop.ondragleave=()=>drop.classList.remove("dragover");drop.ondrop=async e=>{e.preventDefault();drop.classList.remove("dragover");const files=Array.from(e.dataTransfer.files||[]).filter(f=>f.type?.startsWith("image/"));if(files.length)await handlePhotos(p,files)}}
 function bindProductEditorEvents(){document.querySelectorAll(".product-editor-card").forEach(card=>{const id=card.dataset.productId,p=state.products.find(x=>x.id===id);if(!p)return;card.querySelectorAll("[data-field]").forEach(f=>{f.addEventListener(f.tagName==="SELECT"?"change":"input",()=>{p[f.dataset.field]=f.value;saveState();renderPreview()})});card.querySelectorAll("[data-product-status]").forEach(b=>b.onclick=()=>{p.status=b.dataset.status;saveState();renderProductsEditor();renderPreview()});const choose=card.querySelector(`[data-choose-photo="${id}"]`),input=card.querySelector(`[data-photo-input="${id}"]`);choose.onclick=()=>input.click();input.onchange=async e=>{const files=Array.from(e.target.files||[]);if(files.length)await handlePhotos(p,files);input.value=""};const rm=card.querySelector(`[data-remove-product="${id}"]`);if(rm)rm.onclick=async()=>{if(!confirm("Удалить это оборудование из КП?"))return;for(const pid of p.photoIds||[])await deletePhoto(pid).catch(()=>{});state.products=state.products.filter(x=>x.id!==id);if(!state.products.length)state.products=[createProduct()];saveState();renderProductsEditor();renderPreview()}})}
 async function handlePhotos(p,files){const valid=files.filter(f=>f?.type?.startsWith("image/"));if(!valid.length){alert("Можно загружать только изображения.");return}const ids=[];try{for(const f of valid){const id=await savePhoto(await preparePhoto(f));ids.push(id);p.photoSizes[id]=DEFAULT_PHOTO_SIZE_MM}p.photoIds.push(...ids);saveState();renderProductsEditor();renderPreview()}catch(e){for(const id of ids)await deletePhoto(id).catch(()=>{});alert("Не удалось сохранить фотографию.\n\n"+(e.message||"Попробуйте выбрать изображение ещё раз."))}}
@@ -1775,6 +1843,26 @@ async function addInlineGroupPhotos(p,groupId,files){
 // Keep native text drops separate from photo positioning within a grid.
 const inlinePhotoDragType = "application/x-alfaprom-inline-photo";
 let inlinePhotoDrag;
+let photoTransferAutoScroll;
+
+function stopPhotoTransferAutoScroll(){
+  photoTransferAutoScroll?.stop();
+  photoTransferAutoScroll=undefined;
+  document.removeEventListener("dragover",trackPhotoTransferScroll,true);
+  document.removeEventListener("drop",stopPhotoTransferAutoScroll,true);
+  document.removeEventListener("dragend",stopPhotoTransferAutoScroll,true);
+}
+function trackPhotoTransferScroll(event){
+  if(inlinePhotoDrag)photoTransferAutoScroll?.update(event.clientX,event.clientY);
+}
+function startPhotoTransferAutoScroll(editor){
+  stopPhotoTransferAutoScroll();
+  if(!editor)return;
+  photoTransferAutoScroll=createPhotoAutoScroll(editor);
+  document.addEventListener("dragover",trackPhotoTransferScroll,true);
+  document.addEventListener("drop",stopPhotoTransferAutoScroll,true);
+  document.addEventListener("dragend",stopPhotoTransferAutoScroll,true);
+}
 
 function bindPhotoTransferHandle(p,drop,img,id,groupId,figure) {
   const move = document.createElement("span");
@@ -1800,10 +1888,12 @@ function bindPhotoTransferHandle(p,drop,img,id,groupId,figure) {
     }
     placeholder.append(thumbnail);
     inlinePhotoDrag = {editor: drop.closest('.product-editor-card').querySelector('[data-rich-editor]'), figure, groupId, photoId: id, preview: placeholder};
+    startPhotoTransferAutoScroll(drop.closest(".editor"));
     event.dataTransfer.setData(inlinePhotoDragType, id);
     event.dataTransfer.effectAllowed = "move";
   };
   move.ondragend = () => {
+    stopPhotoTransferAutoScroll();
     if (inlinePhotoDrag) clearInlinePhotoPreview(inlinePhotoDrag);
     inlinePhotoDrag = undefined;
   };
