@@ -77,7 +77,8 @@
 <style>
 .inline-photo-move{position:absolute;top:4px;left:4px;z-index:3;max-width:calc(100% - 8px);padding:3px 6px;border-radius:4px;background:#fff;color:#333;font-size:11px;cursor:grab;user-select:none;box-shadow:0 1px 3px #0003}
 .inline-photo-move:active{cursor:grabbing}
-.editor.photo-auto-scrolling{overflow-anchor:none;scroll-behavior:auto}
+.editor.photo-auto-scrolling{overflow-anchor:none;scroll-behavior:auto;user-select:none}
+.photo-transfer-ghost{position:fixed;z-index:10000;max-width:112px;max-height:112px;opacity:.72;pointer-events:none;border:1px solid #ff8100;border-radius:5px;background:#fff;box-shadow:0 3px 12px #0003}
 .inline-photo-drop-preview{display:block;width:100%;margin:5px 0;padding:5px;border:2px dashed #ff8100;border-radius:6px;background:#fff2e4;box-sizing:border-box}
 .inline-photo-merge-preview{position:absolute;width:max-content;max-width:100%;margin:0;padding:0;z-index:5;pointer-events:none}
 .inline-photo-drop-preview canvas{display:block;max-width:100%;height:auto;opacity:.8}
@@ -1843,59 +1844,113 @@ async function addInlineGroupPhotos(p,groupId,files){
 // Keep native text drops separate from photo positioning within a grid.
 const inlinePhotoDragType = "application/x-alfaprom-inline-photo";
 let inlinePhotoDrag;
-let photoTransferAutoScroll;
-
-function stopPhotoTransferAutoScroll(){
-  photoTransferAutoScroll?.stop();
-  photoTransferAutoScroll=undefined;
-  document.removeEventListener("dragover",trackPhotoTransferScroll,true);
-  document.removeEventListener("drop",stopPhotoTransferAutoScroll,true);
-  document.removeEventListener("dragend",stopPhotoTransferAutoScroll,true);
-}
-function trackPhotoTransferScroll(event){
-  if(inlinePhotoDrag)photoTransferAutoScroll?.update(event.clientX,event.clientY);
-}
-function startPhotoTransferAutoScroll(editor){
-  stopPhotoTransferAutoScroll();
-  if(!editor)return;
-  photoTransferAutoScroll=createPhotoAutoScroll(editor);
-  document.addEventListener("dragover",trackPhotoTransferScroll,true);
-  document.addEventListener("drop",stopPhotoTransferAutoScroll,true);
-  document.addEventListener("dragend",stopPhotoTransferAutoScroll,true);
-}
-
+// Use the same pointer-driven auto-scroll for transfers and positioning.
+// Native drag events and the browser's own edge scrolling can compete.
 function bindPhotoTransferHandle(p,drop,img,id,groupId,figure) {
-  const move = document.createElement("span");
-  move.className = "inline-photo-move";
-  move.textContent = "⠿ Переместить фото";
-  move.title = "Перетащите фото в описание или в начало КП";
-  move.draggable = true;
-  move.onpointerdown = event => event.stopPropagation();
-  move.ondragstart = event => {
-    const placeholder = document.createElement("div");
-    placeholder.className = "inline-photo-drop-preview";
-    placeholder.contentEditable = "false";
-    const thumbnail = document.createElement("canvas");
-    const crop = effectivePhotoCrop(p,id);
-    const px = getPhotoSize(p,id)*MM_TO_PX;
-    thumbnail.width = Math.max(1, Math.round(px * (100-crop.left-crop.right)/100));
-    thumbnail.height = Math.max(1, Math.round(px * (100-crop.top-crop.bottom)/100));
-    if (img.naturalWidth) {
-      thumbnail.getContext("2d").drawImage(img,
-        img.naturalWidth*crop.left/100, img.naturalHeight*crop.top/100,
-        img.naturalWidth*(100-crop.left-crop.right)/100, img.naturalHeight*(100-crop.top-crop.bottom)/100,
-        0, 0, thumbnail.width, thumbnail.height);
+  const move=document.createElement("span");
+  move.className="inline-photo-move";
+  move.textContent="⠿ Переместить фото";
+  move.title="Перетащите фото в описание или в начало КП";
+  move.draggable=false;
+  move.style.touchAction="none";
+  move.onpointerdown=event=>{
+    if(event.button!==0||inlinePhotoDrag)return;
+    event.preventDefault();
+    event.stopPropagation();
+    const card=drop.closest(".product-editor-card");
+    const editor=card.querySelector("[data-rich-editor]");
+    const scroller=card.closest(".editor");
+    const topGrid=card.querySelector("[data-photo-grid]");
+    const pointerId=event.pointerId,startX=event.clientX,startY=event.clientY;
+    let x=startX,y=startY,drag=null,scroll=null,ghost=null,finished=false;
+    move.setPointerCapture(pointerId);
+
+    function updateDestination(force=false){
+      if(!drag)return;
+      const bounds=scroller.getBoundingClientRect();
+      const top=Math.max(0,bounds.top),bottom=Math.min(window.innerHeight,bounds.bottom);
+      const zone=Math.min(80,(bottom-top)/3);
+      if(!force&&(y<top+zone||y>bottom-zone)){
+        clearInlinePhotoPreview(drag);
+        return;
+      }
+      const target=document.elementFromPoint(x,y);
+      if(!target||!card.contains(target)){clearInlinePhotoPreview(drag);return}
+      if(drag.preview.contains(target))return;
+      const hit={target,clientX:x,clientY:y};
+      if(groupId!==null&&topGrid.contains(target)){
+        showPhotoGridPreview(drag,{grid:topGrid,groupId:null,...photoTransferPosition(hit,drag,p,topGrid,p.photoIds)});
+      }else if(editor.contains(target)){
+        showInlinePhotoPreview(hit,drag,p);
+      }else{
+        clearInlinePhotoPreview(drag);
+      }
     }
-    placeholder.append(thumbnail);
-    inlinePhotoDrag = {editor: drop.closest('.product-editor-card').querySelector('[data-rich-editor]'), figure, groupId, photoId: id, preview: placeholder};
-    startPhotoTransferAutoScroll(drop.closest(".editor"));
-    event.dataTransfer.setData(inlinePhotoDragType, id);
-    event.dataTransfer.effectAllowed = "move";
-  };
-  move.ondragend = () => {
-    stopPhotoTransferAutoScroll();
-    if (inlinePhotoDrag) clearInlinePhotoPreview(inlinePhotoDrag);
-    inlinePhotoDrag = undefined;
+
+    function begin(){
+      const placeholder=document.createElement("div");
+      placeholder.className="inline-photo-drop-preview";
+      placeholder.contentEditable="false";
+      const thumbnail=document.createElement("canvas");
+      const crop=effectivePhotoCrop(p,id),px=getPhotoSize(p,id)*MM_TO_PX;
+      thumbnail.width=Math.max(1,Math.round(px*(100-crop.left-crop.right)/100));
+      thumbnail.height=Math.max(1,Math.round(px*(100-crop.top-crop.bottom)/100));
+      if(img.naturalWidth){
+        thumbnail.getContext("2d").drawImage(img,
+          img.naturalWidth*crop.left/100,img.naturalHeight*crop.top/100,
+          img.naturalWidth*(100-crop.left-crop.right)/100,img.naturalHeight*(100-crop.top-crop.bottom)/100,
+          0,0,thumbnail.width,thumbnail.height);
+      }
+      placeholder.append(thumbnail);
+      drag={editor,figure,groupId,photoId:id,preview:placeholder};
+      inlinePhotoDrag=drag;
+      ghost=document.createElement("img");
+      ghost.className="photo-transfer-ghost";
+      ghost.src=thumbnail.toDataURL("image/png");
+      ghost.alt="";
+      ghost.draggable=false;
+      document.body.append(ghost);
+      scroll=createPhotoAutoScroll(scroller,()=>updateDestination());
+    }
+    function onMove(e){
+      if(e.pointerId!==pointerId||finished)return;
+      x=e.clientX;y=e.clientY;
+      if(!drag&&Math.hypot(x-startX,y-startY)<5)return;
+      if(!drag)begin();
+      ghost.style.left=(x+12)+"px";ghost.style.top=(y+12)+"px";
+      scroll.update(x,y);
+      updateDestination();
+    }
+    function finish(commit,e){
+      if(finished||e?.pointerId!==undefined&&e.pointerId!==pointerId)return;
+      finished=true;
+      scroll?.stop();
+      move.removeEventListener("pointermove",onMove);
+      move.removeEventListener("pointerup",onUp);
+      move.removeEventListener("pointercancel",cancel);
+      move.removeEventListener("lostpointercapture",cancel);
+      window.removeEventListener("blur",cancel);
+      document.removeEventListener("keydown",onKey,true);
+      if(move.hasPointerCapture(pointerId))move.releasePointerCapture(pointerId);
+      ghost?.remove();
+      if(!drag)return;
+      if(commit){
+        x=e.clientX;y=e.clientY;
+        updateDestination(true);
+      }
+      inlinePhotoDrag=undefined;
+      if(commit&&drag.preview.parentNode)commitPhotoTransfer(p,drag,drag.merge);
+      else clearInlinePhotoPreview(drag);
+    }
+    const onUp=e=>finish(true,e);
+    const cancel=e=>finish(false,e);
+    const onKey=e=>{if(e.key==="Escape"){e.preventDefault();cancel(e)}};
+    move.addEventListener("pointermove",onMove);
+    move.addEventListener("pointerup",onUp);
+    move.addEventListener("pointercancel",cancel);
+    move.addEventListener("lostpointercapture",cancel);
+    window.addEventListener("blur",cancel);
+    document.addEventListener("keydown",onKey,true);
   };
   drop.append(move);
 }
