@@ -212,5 +212,51 @@ class SupplierTest(unittest.TestCase):
         connect.assert_not_called()
 
 
+    def test_vassilii_selected_product_scope(self):
+        import json
+        from email.message import Message
+        url = "https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/"
+        html = """<meta property="og:type" content="website">
+        <meta property="og:image" content="/wrong.jpg">
+        <div class="product-card" itemscope itemtype="https://schema.org/Product">
+          <meta itemprop="name" content="Запайщик лотков VASSILII">
+          <link itemprop="url" href="/catalog/v00_zapayshchiki_lotkov_/2089/">
+          <meta itemprop="sku" content="2089">
+          <meta itemprop="description" content="Запайщик лотков VASSILII">
+          <div itemprop="image" itemscope itemtype="https://schema.org/ImageObject">
+            <link itemprop="contentUrl" href="/upload/selected.jpg">
+            <meta itemprop="description" content="Фото аппарата">
+          </div>
+          <div class="content detail-text-wrap" itemprop="description">
+            <p>Аппарат для ручной запайки контейнеров Vassilii.</p>
+            <p>Размер нагревательного элемента 273 х 200 мм.</p>
+            <p>Текст заканчивается здесь.</p>
+          </div>
+          <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+            <meta itemprop="price" content="48100">
+            <meta itemprop="priceCurrency" content="RUB">
+          </div>
+          <div class="related"><img itemprop="image" src="/related.jpg"></div>
+          <div itemtype="https://schema.org/Product">
+            <meta itemprop="name" content="Другой товар">
+            <img itemprop="image" src="/nested.jpg">
+          </div>
+        </div>"""
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        with patch.object(supplier, "fetch", return_value=(html.encode(), headers, url)):
+            response = supplier.handler({"httpMethod":"GET","queryStringParameters":{"url":url}}, None)
+        self.assertEqual(response["statusCode"], 200)
+        data = json.loads(response["body"])
+        self.assertEqual(data["productName"], "Запайщик лотков VASSILII")
+        self.assertEqual(data["price"], "48100")
+        self.assertEqual(data["currency"], "RUB")
+        self.assertIn("273 х 200 мм", data["specsText"])
+        self.assertTrue(data["description"].endswith("Текст заканчивается здесь."))
+        self.assertEqual(data["images"], ["https://vassilii.ru/upload/selected.jpg"])
+        with self.assertRaises(ValueError):
+            supplier.parse_vassilii_product(html, "https://vassilii.ru/catalog/")
+
+
 if __name__ == "__main__":
     unittest.main()
