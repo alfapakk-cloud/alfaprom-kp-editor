@@ -38,6 +38,26 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npx playwright install --with-deps chrome
+      - name: Inspect supplier HTML with repository parser
+        run: |
+          python - <<'PY'
+          import importlib.util, re, traceback
+          spec=importlib.util.spec_from_file_location('supplier','supplier-import/index.py')
+          m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          url='https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'
+          try:
+              data, headers, final=m.fetch(url,3000000)
+              source=data.decode(headers.get_content_charset() or 'utf-8',errors='replace')
+              print('FINAL',final,'SIZE',len(data),'TYPE',headers.get_content_type())
+              print('TITLE',re.findall(r'<title[^>]*>(.*?)</title>',source,re.I|re.S)[:2])
+              print('H1',re.findall(r'<h1[^>]*>(.*?)</h1>',source,re.I|re.S)[:5])
+              print('META',re.findall(r'<meta[^>]*(?:og:|description|price)[^>]*>',source,re.I)[:25])
+              print('PRODUCT MARKERS',re.findall(r'<[^>]+(?:product__description|itemprop|application/ld\+json|product-card|product_card)[^>]*>',source,re.I)[:60])
+              print('HTML START',source[:4000])
+              print('LOCAL PARSER',m.parse_generic(source,final))
+          except Exception:
+              traceback.print_exc()
+          PY
       - name: Diagnose public supplier API
         run: |
           python - <<'PY'
