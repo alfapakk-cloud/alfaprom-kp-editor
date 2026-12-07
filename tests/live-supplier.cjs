@@ -2,7 +2,7 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const site = 'https://apisareva22-droid.github.io/alfaprom-kp-editor-summary/';
+const site = process.env.TEST_SITE || 'https://apisareva22-droid.github.io/alfaprom-kp-editor-summary/';
 const suppliers = {
   hmru: {
     url: 'https://hmru.ru/catalog/markirovochnoe_i_etiketirovochnoe_oborudovanie/etiketirovshchiki/avtomaticheskiy_etiketirovshchik_dlya_paketov_hlmt_280p_vakuumnyy_zakhvat_termotransfernaya_pechat/',
@@ -49,10 +49,13 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
       await card.getByRole('textbox',{name:'Ссылка на оборудование'}).fill(supplier.url);
       const metadata = page.waitForResponse(response => {
         const url = new URL(response.url());
-        return response.ok() && url.searchParams.get('type') === 'product' && url.searchParams.get('url') === supplier.url;
+        return url.searchParams.get('type') === 'product' && url.searchParams.get('url') === supplier.url;
       });
       await card.getByRole('button',{name:'Добавить',exact:true}).click();
-      return (await metadata).json();
+      const response = await metadata;
+      const data = await response.json();
+      assert.ok(response.ok(), `Supplier API HTTP ${response.status()}: ${JSON.stringify(data)}`);
+      return data;
     }
     const imported = await importEquipment();
     const picker = page.getByRole('dialog',{name:'Фотографии для КП'});
