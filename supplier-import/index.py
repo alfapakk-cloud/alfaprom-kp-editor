@@ -809,7 +809,7 @@ def handler(event, context):
                "Content-Type": "application/json; charset=utf-8"}
     if origin in ALLOWED_ORIGINS:
         headers["Access-Control-Allow-Origin"] = origin
-    elif origin is None:
+    else:
         headers["Access-Control-Allow-Origin"] = ORIGIN
     def reply(status, value):
         return {"statusCode": status, "headers": headers, "body": json.dumps(value, ensure_ascii=False)}
