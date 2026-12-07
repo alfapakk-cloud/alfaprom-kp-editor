@@ -1,0 +1,63 @@
+name: KP regression
+on:
+  push:
+    branches: ['integration/summary-2026-12-07']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/supplier_test.py
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+
+  live-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        supplier: [vassilii, hurakan]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Verify published API CORS
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse
+          url='https://functions.yandexcloud.net/d4egjf1bjeenvi1tshvc'
+          for origin in ('https://apisareva22-droid.github.io','https://alfapakk-cloud.github.io','https://unrelated.example'):
+              request=urllib.request.Request(url,method='OPTIONS',headers={'Origin':origin,'Access-Control-Request-Method':'GET'})
+              with urllib.request.urlopen(request,timeout=20) as response:
+                  allowed=response.headers.get('Access-Control-Allow-Origin')
+                  print(origin, response.status, allowed)
+                  assert allowed == ('https://apisareva22-droid.github.io' if origin == 'https://unrelated.example' else origin)
+          product_url=url+'?'+urllib.parse.urlencode({'type':'product','url':'https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'})
+          for origin in ('https://apisareva22-droid.github.io','https://alfapakk-cloud.github.io','https://unrelated.example'):
+              request=urllib.request.Request(product_url,headers={'Origin':origin})
+              with urllib.request.urlopen(request,timeout=25) as response:
+                  allowed=response.headers.get('Access-Control-Allow-Origin')
+                  print('GET',origin,response.status,allowed)
+                  assert allowed == ('https://apisareva22-droid.github.io' if origin == 'https://unrelated.example' else origin)
+          PY
+      - run: npx playwright install --with-deps chrome
+      - run: node tests/live-supplier.cjs
+        env:
+          SUPPLIER: ${{ matrix.supplier }}
+          TEST_SITE: https://alfapakk-cloud.github.io/alfaprom-kp-editor/
