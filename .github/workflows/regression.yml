@@ -54,9 +54,13 @@ jobs:
               print('META',re.findall(r'<meta[^>]*(?:og:|description|price)[^>]*>',source,re.I)[:25])
               print('PRODUCT MARKERS',re.findall(r'<[^>]+(?:product__description|itemprop|application/ld\+json|product-card|product_card)[^>]*>',source,re.I)[:60])
               print('HTML START',source[:4000])
-              print('LOCAL PARSER',m.parse_generic(source,final))
+              result=m.parse_vassilii_product(source,final)
+              print('NEW VASSILII PARSER',result)
+              assert result['description'] and '273 х 200 мм' in result['specsText']
+              assert result['price'] and result['images']
           except Exception:
               traceback.print_exc()
+              raise
           PY
       - name: Diagnose public supplier API
         run: |
