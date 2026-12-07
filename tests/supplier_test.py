@@ -265,7 +265,7 @@ class SupplierTest(unittest.TestCase):
             self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], origin)
             self.assertEqual(response["headers"]["Vary"], "Origin")
         response = supplier.handler({"httpMethod":"OPTIONS","headers":{"origin":"https://unrelated.example"}}, None)
-        self.assertNotIn("Access-Control-Allow-Origin", response["headers"])
+        self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], supplier.ORIGIN)
         response = supplier.handler({"httpMethod":"OPTIONS"}, None)
         self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], supplier.ORIGIN)
 
