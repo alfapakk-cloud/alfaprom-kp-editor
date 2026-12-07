@@ -30,54 +30,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        supplier: [vassilii]
+        supplier: [vassilii, hurakan]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci
+      - name: Verify published API CORS
+        run: |
+          python - <<'PY'
+          import urllib.request
+          url='https://functions.yandexcloud.net/d4egjf1bjeenvi1tshvc'
+          for origin in ('https://apisareva22-droid.github.io','https://alfapakk-cloud.github.io','https://unrelated.example'):
+              request=urllib.request.Request(url,method='OPTIONS',headers={'Origin':origin,'Access-Control-Request-Method':'GET'})
+              with urllib.request.urlopen(request,timeout=20) as response:
+                  allowed=response.headers.get('Access-Control-Allow-Origin')
+                  print(origin, response.status, allowed)
+                  assert allowed == (None if origin == 'https://unrelated.example' else origin)
+          PY
       - run: npx playwright install --with-deps chrome
-      - name: Inspect supplier HTML with repository parser
-        run: |
-          python - <<'PY'
-          import importlib.util, re, traceback
-          spec=importlib.util.spec_from_file_location('supplier','supplier-import/index.py')
-          m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-          url='https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'
-          try:
-              data, headers, final=m.fetch(url,3000000)
-              source=data.decode(headers.get_content_charset() or 'utf-8',errors='replace')
-              print('FINAL',final,'SIZE',len(data),'TYPE',headers.get_content_type())
-              print('TITLE',re.findall(r'<title[^>]*>(.*?)</title>',source,re.I|re.S)[:2])
-              print('H1',re.findall(r'<h1[^>]*>(.*?)</h1>',source,re.I|re.S)[:5])
-              print('META',re.findall(r'<meta[^>]*(?:og:|description|price)[^>]*>',source,re.I)[:25])
-              print('PRODUCT MARKERS',re.findall(r'<[^>]+(?:product__description|itemprop|application/ld\+json|product-card|product_card)[^>]*>',source,re.I)[:60])
-              print('HTML START',source[:4000])
-              result=m.parse_vassilii_product(source,final)
-              print('NEW VASSILII PARSER',result)
-              assert result['description'] and '273 х 200 мм' in result['specsText']
-              assert result['price'] and result['images']
-          except Exception:
-              traceback.print_exc()
-              raise
-          PY
-      - name: Diagnose public supplier API
-        run: |
-          python - <<'PY'
-          import json, urllib.request, urllib.parse, urllib.error, time
-          url = 'https://functions.yandexcloud.net/d4egjf1bjeenvi1tshvc?' + urllib.parse.urlencode({'type':'product','url':'https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'})
-          start = time.monotonic()
-          try:
-              with urllib.request.urlopen(url, timeout=40) as r:
-                  body = r.read().decode()
-                  print('HTTP',r.status,'seconds',round(time.monotonic()-start,2))
-                  print(body[:12000])
-          except urllib.error.HTTPError as e:
-              print('HTTP',e.code,'seconds',round(time.monotonic()-start,2),e.read().decode(errors='replace')[:4000])
-          except Exception as e:
-              print(type(e).__name__,str(e))
-          PY
       - run: node tests/live-supplier.cjs
         env:
           SUPPLIER: ${{ matrix.supplier }}
+          TEST_SITE: https://alfapakk-cloud.github.io/alfaprom-kp-editor/
