@@ -258,5 +258,17 @@ class SupplierTest(unittest.TestCase):
             supplier.parse_vassilii_product(html, "https://vassilii.ru/catalog/")
 
 
+    def test_allowed_browser_origins(self):
+        for origin in ("https://apisareva22-droid.github.io", "https://alfapakk-cloud.github.io"):
+            response = supplier.handler({"httpMethod":"OPTIONS","headers":{"Origin":origin}}, None)
+            self.assertEqual(response["statusCode"], 200)
+            self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], origin)
+            self.assertEqual(response["headers"]["Vary"], "Origin")
+        response = supplier.handler({"httpMethod":"OPTIONS","headers":{"origin":"https://unrelated.example"}}, None)
+        self.assertNotIn("Access-Control-Allow-Origin", response["headers"])
+        response = supplier.handler({"httpMethod":"OPTIONS"}, None)
+        self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], supplier.ORIGIN)
+
+
 if __name__ == "__main__":
     unittest.main()
