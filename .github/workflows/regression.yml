@@ -40,14 +40,21 @@ jobs:
       - name: Verify published API CORS
         run: |
           python - <<'PY'
-          import urllib.request
+          import urllib.request, urllib.parse
           url='https://functions.yandexcloud.net/d4egjf1bjeenvi1tshvc'
           for origin in ('https://apisareva22-droid.github.io','https://alfapakk-cloud.github.io','https://unrelated.example'):
               request=urllib.request.Request(url,method='OPTIONS',headers={'Origin':origin,'Access-Control-Request-Method':'GET'})
               with urllib.request.urlopen(request,timeout=20) as response:
                   allowed=response.headers.get('Access-Control-Allow-Origin')
                   print(origin, response.status, allowed)
-                  assert allowed == (None if origin == 'https://unrelated.example' else origin)
+                  assert allowed == ('https://apisareva22-droid.github.io' if origin == 'https://unrelated.example' else origin)
+          product_url=url+'?'+urllib.parse.urlencode({'type':'product','url':'https://vassilii.ru/catalog/v00_zapayshchiki_lotkov_/2089/'})
+          for origin in ('https://apisareva22-droid.github.io','https://alfapakk-cloud.github.io','https://unrelated.example'):
+              request=urllib.request.Request(product_url,headers={'Origin':origin})
+              with urllib.request.urlopen(request,timeout=25) as response:
+                  allowed=response.headers.get('Access-Control-Allow-Origin')
+                  print('GET',origin,response.status,allowed)
+                  assert allowed == ('https://apisareva22-droid.github.io' if origin == 'https://unrelated.example' else origin)
           PY
       - run: npx playwright install --with-deps chrome
       - run: node tests/live-supplier.cjs
