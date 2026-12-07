@@ -36,6 +36,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify exact deployed HTML
+        run: |
+          python - <<'PY'
+          import urllib.request, hashlib
+          from pathlib import Path
+          url='https://alfapakk-cloud.github.io/alfaprom-kp-editor/?release=bad056d3095eeeed5b9bd57694a447e1b3db3482'
+          with urllib.request.urlopen(url,timeout=30) as r:
+              actual=r.read()
+              print('HTTP',r.status,'published SHA256',hashlib.sha256(actual).hexdigest())
+          expected=Path('index.html').read_bytes()
+          print('Expected SHA256',hashlib.sha256(expected).hexdigest())
+          assert actual == expected, 'Published HTML differs from tested file'
+          PY
       - run: npm ci
       - name: Verify published API CORS
         run: |
@@ -61,3 +74,4 @@ jobs:
         env:
           SUPPLIER: ${{ matrix.supplier }}
           TEST_SITE: https://alfapakk-cloud.github.io/alfaprom-kp-editor/
+          TEST_URL: https://alfapakk-cloud.github.io/alfaprom-kp-editor/
