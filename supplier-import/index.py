@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 ORIGIN = "https://apisareva22-droid.github.io"
+ALLOWED_ORIGINS = {ORIGIN, "https://alfapakk-cloud.github.io"}
 PHOTO_PATH = re.compile(r"\.(?:jpeg|jpg|png|webp)$", re.I)
 
 
@@ -802,8 +803,14 @@ def clean_elf_product(result, source, url):
 
 
 def handler(event, context):
-    headers = {"Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Methods": "GET, OPTIONS",
+    request_headers = {str(key).lower(): val for key, val in (event.get("headers") or {}).items()}
+    origin = request_headers.get("origin")
+    headers = {"Access-Control-Allow-Methods": "GET, OPTIONS", "Vary": "Origin",
                "Content-Type": "application/json; charset=utf-8"}
+    if origin in ALLOWED_ORIGINS:
+        headers["Access-Control-Allow-Origin"] = origin
+    elif origin is None:
+        headers["Access-Control-Allow-Origin"] = ORIGIN
     def reply(status, value):
         return {"statusCode": status, "headers": headers, "body": json.dumps(value, ensure_ascii=False)}
     if event.get("httpMethod") == "OPTIONS":
