@@ -621,6 +621,95 @@ def parse_bitrix_product(source, url):
                 currency=offer_value("priceCurrency").upper(), images=photos[:24])
 
 
+
+def parse_vassilii_product(source, url):
+    """Read the selected Bitrix product scope, not the surrounding catalog."""
+    page = GenericPage()
+    page.feed(source)
+    page.close()
+
+    def scoped(node):
+        for child in node.children:
+            if not isinstance(child, Element):
+                continue
+            if (child.attrs.get("itemtype") or "").rstrip("/").rsplit("/", 1)[-1] == "Product":
+                continue
+            label = (child.attrs.get("class") or "").lower()
+            if child.tag in {"nav", "footer", "aside", "script", "style", "noscript"} or re.search(
+                    r"recommend|related|similar|accessor|soput|pohozh|banner", label):
+                continue
+            yield child
+            yield from scoped(child)
+
+    def value(node):
+        return clean(node.attrs.get("content") or node.text())
+
+    def same_card(link):
+        if not link:
+            return False
+        target = urlsplit(urljoin(url, link))
+        original = urlsplit(url)
+        return (target.hostname == original.hostname and
+                target.path.rstrip("/") == original.path.rstrip("/"))
+
+    candidates = []
+    for product in page.nodes:
+        if (product.attrs.get("itemtype") or "").rstrip("/").rsplit("/", 1)[-1] != "Product":
+            continue
+        nodes = list(scoped(product))
+        if any(node.attrs.get("itemprop") == "url" and same_card(node.attrs.get("href"))
+               for node in nodes):
+            candidates.append(nodes)
+    if len(candidates) != 1:
+        raise ValueError("Не удалось однозначно распознать карточку Vassilii.")
+    nodes = candidates[0]
+    name = next((value(node) for node in nodes if node.tag == "meta"
+                 and node.attrs.get("itemprop") == "name" and value(node)), "")
+    description = next((clean(node.text()) for node in nodes
+                        if node.attrs.get("itemprop") == "description"
+                        and "detail-text-wrap" in (node.attrs.get("class") or "").split()
+                        and clean(node.text())), "")
+    if not name or not description or description.casefold() == name.casefold():
+        raise ValueError("Не удалось извлечь полное описание карточки Vassilii.")
+    specs = []
+    for node in nodes:
+        if node.attrs.get("itemprop") == "additionalProperty":
+            fields = {child.attrs["itemprop"]: value(child) for child in scoped(node)
+                      if child.attrs.get("itemprop") in {"name", "value"}}
+            if fields.get("name") and fields.get("value"):
+                specs.append(fields["name"].rstrip(": ") + ": " + fields["value"])
+        if node.tag == "tr":
+            cells = [clean(c.text()) for c in node.children
+                     if isinstance(c, Element) and c.tag in {"td", "th"}]
+            if len(cells) == 2 and all(cells):
+                specs.append(": ".join(cells))
+    specs = list(dict.fromkeys(specs + specs_from_description(description)))
+    metadata = [("sku", value(node)) for node in nodes if node.attrs.get("itemprop") == "sku"]
+    description, specs_text = clean_import_fields(description, specs, specs, metadata)
+    photos = []
+    for node in nodes:
+        if node.attrs.get("itemprop") != "image":
+            continue
+        raw = node.attrs.get("content") or node.attrs.get("href") or node.attrs.get("src")
+        if not raw:
+            raw = next((child.attrs.get("href") or child.attrs.get("content")
+                        for child in scoped(node) if child.attrs.get("itemprop") in {"contentUrl", "url"}
+                        and (child.attrs.get("href") or child.attrs.get("content"))), "")
+        if raw and PHOTO_PATH.search(urlsplit(raw).path):
+            try:
+                absolute = supplier_url(urljoin(url, raw))
+            except ValueError:
+                continue
+            if absolute not in photos:
+                photos.append(absolute)
+    def offer_value(prop):
+        return next((value(node) for node in nodes if node.attrs.get("itemprop") == prop), "")
+    amount = re.sub(r"\s", "", offer_value("price")).replace(",", ".")
+    return dict(productName=name, description=description[:100000], specsText=specs_text[:60000],
+                price=amount if re.fullmatch(r"\d+(?:\.\d+)?", amount) else "",
+                currency=offer_value("priceCurrency").upper(), images=photos[:24])
+
+
 def clean_elf_product(result, source, url):
     # This catalog nests the product inside two-column tables that also contain
     # the navigation, news and related products. Keep only the product section.
@@ -743,6 +832,8 @@ def handler(event, context):
         except (LookupError, ValueError):
             source = data.decode("utf-8", errors="replace")
         host = (urlsplit(url).hostname or "").encode("idna").decode("ascii")
+        if host in {"vassilii.ru", "www.vassilii.ru"}:
+            return reply(200, parse_vassilii_product(source, url))
         if (host in {"magikon.ru", "www.magikon.ru", "xn--80aagchp2cdn.xn--p1ai"}
                 or host.endswith(".xn--80aagchp2cdn.xn--p1ai")):
             try:
