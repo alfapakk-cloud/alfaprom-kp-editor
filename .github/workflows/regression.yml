@@ -23,3 +23,21 @@ jobs:
       - run: npm test
         env:
           PLAYWRIGHT_CHANNEL: chromium
+
+  live-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        supplier: [hmru, hurakan, vassilii]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chrome
+      - run: node tests/live-supplier.cjs
+        env:
+          SUPPLIER: ${{ matrix.supplier }}
