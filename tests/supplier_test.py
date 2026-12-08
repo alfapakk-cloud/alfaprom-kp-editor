@@ -1,5 +1,7 @@
 import importlib.util
+import json
 import unittest
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +13,40 @@ URL = "https://shop.example/item/oven"
 
 
 class SupplierTest(unittest.TestCase):
+    def test_brotherpack_import(self):
+        url = "https://brotherpack.ru/product/nozh-dlya-zapayki-i-obrezki-pnevmaticheskiy-fql-450t/#desc"
+        html = """<h1 id="pagetitle">Нож для запайки и обрезки пневматический FQL-450T</h1>
+          <div class="product-container detail" itemscope itemtype="http://schema.org/Product">
+            <span class="price__new-val">169990 руб.<meta itemprop="priceCurrency" content="rur"></span>
+            <a class="catalog-detail__gallery__link" href="/upload/iblock/448/first.JPG"></a>
+            <a class="catalog-detail__gallery__link" href="/upload/iblock/508/second.png"></a>
+            <div id="desc"><div class="catalog-detail__detailtext" itemprop="description">
+              FQL-450T от BPACK является модификацией модели FQL-450A.<br>
+              Размер запайки: длина 600 мм, ширина 450 мм.<br>
+              Воздушный компрессор приобретается отдельно.
+            </div></div>
+            <div id="char"><table>
+              <tr itemprop="additionalProperty"><td><span itemprop="name">Мощность (Вт)</span></td>
+                <td><span itemprop="value">1200</span></td></tr>
+              <tr itemprop="additionalProperty"><td><span itemprop="name">Максимальный размер продукта (мм)</span></td>
+                <td><span itemprop="value">Ш+В&lt;450, Д&lt;580</span></td></tr>
+            </table></div>
+          </div><a class="catalog-detail__gallery__link" href="/other.jpg"></a>"""
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        with patch.object(supplier, "fetch", return_value=(html.encode(), headers, url)):
+            response = supplier.handler({"httpMethod": "GET", "queryStringParameters": {"url": url}}, None)
+        self.assertEqual(response["statusCode"], 200, response["body"])
+        data = json.loads(response["body"])
+        self.assertTrue(data["productName"].endswith("FQL-450T"))
+        self.assertIn("ширина 450 мм.", data["description"])
+        self.assertTrue(data["description"].startswith("FQL-450T является"))
+        self.assertEqual(data["specsText"].splitlines(), [
+            "Мощность (Вт): 1200", "Максимальный размер продукта (мм): Ш+В<450, Д<580"])
+        self.assertEqual((data["price"], data["currency"]), ("169990", "RUB"))
+        self.assertEqual(data["images"], ["https://brotherpack.ru/upload/iblock/448/first.JPG",
+                                          "https://brotherpack.ru/upload/iblock/508/second.png"])
+
     def test_structured_product(self):
         html = '''<script type="application/ld+json">{"@graph":[
           {"@type":"Product","name":"Oven","image":{"url":"https://img.example/media?id=2"},
