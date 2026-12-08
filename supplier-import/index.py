@@ -549,6 +549,61 @@ def parse_generic(source, url, legacy=None):
                 currency=currency.strip().upper(), images=photos[:24])
 
 
+def parse_brotherpack_product(source, url):
+    page = GenericPage()
+    page.feed(source)
+    page.close()
+
+    def elements(node):
+        for child in node.children:
+            if isinstance(child, Element):
+                yield child
+                yield from elements(child)
+
+    def by_class(node, name):
+        return name in (node.attrs.get("class") or "").split()
+
+    product = next((node for node in page.nodes if by_class(node, "product-container")
+                    and (node.attrs.get("itemtype") or "").endswith("/Product")), None)
+    if product is None:
+        raise ValueError("Не удалось распознать карточку Brotherpack.")
+
+    name = next((clean(node.text()) for node in page.nodes
+                 if node.tag == "h1" and node.attrs.get("id") == "pagetitle"), "")
+    nodes = list(elements(product))
+    description = next((clean(node.text()) for node in nodes
+                        if by_class(node, "catalog-detail__detailtext")), "")
+    specs = []
+    seen = set()
+    for node in nodes:
+        if node.tag != "tr" or node.attrs.get("itemprop") != "additionalProperty":
+            continue
+        fields = {child.attrs["itemprop"]: clean(child.text()) for child in elements(node)
+                  if child.attrs.get("itemprop") in {"name", "value"}}
+        label = fields.get("name", "").rstrip(": ")
+        value = fields.get("value", "")
+        if label and value and label not in seen:
+            specs.append(f"{label}: {value}")
+            seen.add(label)
+    description = re.sub(r"\bот\s+BPACK\b\s*", "", description, flags=re.I)
+    description, specs_text = clean_import_fields(description, specs, specs, [("brand", "BPACK")])
+    if not name or not (description or specs_text):
+        raise ValueError("Не удалось распознать карточку Brotherpack.")
+
+    price = next((clean(node.text()) for node in nodes if by_class(node, "price__new-val")), "")
+    amount = re.fullmatch(r"(\d[\d ]*(?:[.,]\d{1,2})?)\s*(?:руб\.?|₽)", price, re.I)
+    photos = []
+    for node in nodes:
+        href = node.attrs.get("href") or ""
+        if node.tag == "a" and by_class(node, "catalog-detail__gallery__link") and PHOTO_PATH.search(urlsplit(href).path):
+            absolute = supplier_url(urljoin(url, href))
+            if absolute not in photos:
+                photos.append(absolute)
+    return dict(productName=name, description=description[:100000], specsText=specs_text[:60000],
+                price=amount[1].replace(" ", "").replace(",", ".") if amount else "",
+                currency="RUB", images=photos[:24])
+
+
 def parse_bitrix_product(source, url):
     page = GenericPage()
     page.feed(source)
@@ -839,6 +894,8 @@ def handler(event, context):
         except (LookupError, ValueError):
             source = data.decode("utf-8", errors="replace")
         host = (urlsplit(url).hostname or "").encode("idna").decode("ascii")
+        if host in {"brotherpack.ru", "www.brotherpack.ru"}:
+            return reply(200, parse_brotherpack_product(source, url))
         if host in {"vassilii.ru", "www.vassilii.ru"}:
             return reply(200, parse_vassilii_product(source, url))
         if (host in {"magikon.ru", "www.magikon.ru", "xn--80aagchp2cdn.xn--p1ai"}
